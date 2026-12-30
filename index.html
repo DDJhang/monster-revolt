@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0a0d12">
+<link rel="icon" href="data:,">
+<title>魔物逆襲</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: #0a0d12; }
+  body { position: fixed; inset: 0; color: #eee; font-family: "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif;
+         touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  #game { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; }
+  .cover { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+           gap: 18px; padding: 20px; text-align: center; }
+  .cover[hidden] { display: none; }
+  #loading { background: #0a0d12; }
+  #start { background: rgba(6, 8, 12, .9); border: 0; width: 100%; height: 100%; color: inherit; font: inherit; cursor: pointer; }
+  h1 { margin: 0; font-size: clamp(34px, 9vmin, 68px); color: #ffd159; text-shadow: 0 3px 0 #000; }
+  .bar { width: min(70vw, 380px); height: 16px; padding: 3px; border: 2px solid #6b5a30; background: #17151f; }
+  .bar i { display: block; width: 0; height: 100%; background: #8cd959; transition: width .2s; }
+  .big { font-size: clamp(22px, 6vmin, 38px); font-weight: bold; animation: blink 1.4s ease-in-out infinite; }
+  .hint { font-size: clamp(14px, 3.6vmin, 19px); color: #c9c9d4; line-height: 1.7; }
+  #retry { padding: 12px 34px; font: bold 22px inherit; font-family: inherit; color: #fff; background: #4d8033; border: 3px solid #2c4a1d; cursor: pointer; }
+  #retry[hidden] { display: none; }
+  @keyframes blink { 50% { opacity: .45; } }
+  #rotate { display: none; background: #0a0d12; }
+  #rotate b { font-size: 26px; color: #ffd159; }
+  #rotate span { width: 54px; height: 92px; border: 4px solid #8cd959; border-radius: 9px; animation: turn 2.2s ease-in-out infinite; }
+  @keyframes turn { 0%, 20% { transform: rotate(0); } 60%, 100% { transform: rotate(-90deg); } }
+  @media (orientation: portrait) and (pointer: coarse) { #rotate { display: flex; } }
+</style>
+</head>
+<body>
+<canvas id="game" tabindex="-1"></canvas>
+<div id="loading" class="cover">
+  <h1>魔物逆襲</h1>
+  <div class="bar"><i id="progress"></i></div>
+  <div id="status" class="hint">載入中…</div>
+  <button id="retry" hidden>重新載入</button>
+</div>
+<button id="start" class="cover" hidden>
+  <span class="big">點一下開始</span>
+  <span id="controls" class="hint"></span>
+</button>
+<div id="rotate" class="cover"><span></span><b>請把手機轉成橫向</b><div class="hint">如果畫面沒有轉，請先關閉手機的「螢幕方向鎖定」</div></div>
+<script>
+(function () {
+  "use strict";
+  var version = "?v=20261230143506";
+  var $ = function (id) { return document.getElementById(id); };
+  var isTouch = matchMedia("(pointer: coarse)").matches;
+  var portrait = matchMedia("(orientation: portrait) and (pointer: coarse)");
+  var game = null, isStarted = false;
+
+  // 記住遊戲建立的聲音輸出：瀏覽器規定要點過畫面才能出聲
+  var contexts = [];
+  ["AudioContext", "webkitAudioContext"].forEach(function (name) {
+    var Native = window[name];
+    if (!Native) return;
+    window[name] = new Proxy(Native, { construct: function (target, args) {
+      var context = Reflect.construct(target, args);
+      contexts.push(context);
+      return context;
+    } });
+  });
+  function resumeAudio() {
+    if (isStarted && !document.hidden) contexts.forEach(function (c) { if (c.state !== "running" && c.state !== "closed") c.resume().catch(function () {}); });
+  }
+  function pauseGame() { if (game && isStarted) game.SendMessage("GameRoot", "PauseFromPage"); }
+
+  $("controls").innerText = isTouch ? "按住畫面拖曳來移動，技能會自動攻擊\n會有聲音，請留意音量" : "WASD／方向鍵移動，技能會自動攻擊，Esc 暫停\n會有聲音，請留意音量";
+
+  function start() {
+    if (isStarted) return;
+    isStarted = true;
+    $("start").hidden = true;
+    resumeAudio();
+    if (isTouch && document.documentElement.requestFullscreen) {
+      // 支援的手機切成全螢幕橫向；不支援（例如 iPhone）就維持原樣
+      document.documentElement.requestFullscreen({ navigationUI: "hide" })
+        .then(function () { return screen.orientation && screen.orientation.lock && screen.orientation.lock("landscape"); })
+        .catch(function () {});
+    }
+    $("game").focus();
+  }
+  $("start").addEventListener("click", start);
+  // 來電或切換 App 後聲音可能被系統停住，下次碰到畫面時恢復
+  ["pointerup", "touchend", "keydown"].forEach(function (type) { document.addEventListener(type, resumeAudio, true); });
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) {
+      pauseGame();
+      contexts.forEach(function (c) { if (c.state === "running") c.suspend().catch(function () {}); });
+    } else resumeAudio();
+  });
+  if (portrait.addEventListener) portrait.addEventListener("change", function () { if (portrait.matches) pauseGame(); });
+  document.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+  document.addEventListener("gesturestart", function (e) { e.preventDefault(); });
+
+  function fail(message, detail) {
+    if (detail) console.error(detail);
+    $("start").hidden = true;
+    $("loading").hidden = false;
+    $("retry").hidden = false;
+    $("status").innerText = message;
+  }
+  var NETWORK_ERROR = "載入沒有完成，請確認網路後重新載入\n如果一直失敗，請換用最新版的 Chrome、Edge 或 Safari";
+  $("retry").addEventListener("click", function () { location.reload(); });
+  if (!window.WebAssembly || !document.createElement("canvas").getContext("webgl2")) { fail("這個瀏覽器不支援 WebGL 2\n請換用最新版的 Chrome、Edge 或 Safari"); return; }
+
+  var config = {
+    dataUrl: "Build/WebGL.data.unityweb" + version,
+    frameworkUrl: "Build/WebGL.framework.js.unityweb" + version,
+    codeUrl: "Build/WebGL.wasm.unityweb" + version,
+    streamingAssetsUrl: "StreamingAssets",
+    companyName: "MonsterRevolt",
+    productName: "魔物逆襲",
+    productVersion: "0.1.0",
+    // 高解析度手機最多用 2 倍，維持流暢
+    devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2),
+    showBanner: function (message, type) { if (type === "error" && !game) fail(NETWORK_ERROR, message); else console.warn(message); }
+  };
+  var script = document.createElement("script");
+  script.src = "Build/WebGL.loader.js" + version;
+  script.onerror = function () { fail(NETWORK_ERROR); };
+  script.onload = function () {
+    createUnityInstance($("game"), config, function (value) {
+      $("progress").style.width = Math.round(value * 100) + "%";
+      if (value >= 0.9) $("status").innerText = "準備中…";
+    }).then(function (instance) {
+      game = instance;
+      $("loading").hidden = true;
+      $("start").hidden = false;
+    }).catch(function (error) { fail(NETWORK_ERROR, error); });
+  };
+  document.body.appendChild(script);
+})();
+</script>
+</body>
+</html>
